@@ -3,17 +3,16 @@ import 'package:flutter/material.dart';
 import '../core/app_colors.dart';
 import '../core/app_text.dart';
 
-/// Label on top, grey filled field below (44px high, radius 5) like Figma.
-class AppTextField extends StatefulWidget {
+class AppTextField extends StatelessWidget {
   const AppTextField({
     super.key,
     required this.label,
     required this.hint,
-    this.controller,
-    this.isPassword = false,
+    required this.controller,
     this.validator,
-    this.keyboardType,
+    this.minLines = 1,
     this.maxLines = 1,
+    this.optional = false,
     this.readOnly = false,
     this.onTap,
     this.suffixIcon,
@@ -21,81 +20,74 @@ class AppTextField extends StatefulWidget {
 
   final String label;
   final String hint;
-  final TextEditingController? controller;
-  final bool isPassword;
+  final TextEditingController controller;
   final String? Function(String?)? validator;
-  final TextInputType? keyboardType;
+  final int minLines;
   final int maxLines;
+  final bool optional;
   final bool readOnly;
   final VoidCallback? onTap;
   final Widget? suffixIcon;
 
-  @override
-  State<AppTextField> createState() => _AppTextFieldState();
-}
-
-class _AppTextFieldState extends State<AppTextField> {
-  bool _obscure = true;
-
-  OutlineInputBorder _border([Color color = Colors.transparent]) =>
-      OutlineInputBorder(
-        borderRadius: BorderRadius.circular(5),
-        borderSide: BorderSide(color: color),
-      );
+  OutlineInputBorder _border(Color color) => OutlineInputBorder(
+    borderRadius: BorderRadius.circular(10),
+    borderSide: BorderSide(color: color),
+  );
 
   @override
   Widget build(BuildContext context) {
-    Widget? suffix = widget.suffixIcon;
-    if (widget.isPassword) {
-      suffix = GestureDetector(
-        onTap: () => setState(() => _obscure = !_obscure),
-        child: Padding(
-          padding: const EdgeInsets.only(left: 8, right: 14),
-          child: Icon(
-            _obscure ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-            size: 24,
-            color: AppColors.icon,
-          ),
-        ),
-      );
-    } else if (suffix != null) {
-      suffix = Padding(
-        padding: const EdgeInsets.only(left: 8, right: 14),
-        child: suffix,
-      );
-    }
+    final border = _border(AppColors.border);
+    final error = _border(Theme.of(context).colorScheme.error);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(widget.label, style: AppText.label),
-        const SizedBox(height: 4),
-        TextFormField(
-          controller: widget.controller,
-          obscureText: widget.isPassword && _obscure,
-          validator: widget.validator,
-          keyboardType: widget.keyboardType,
-          maxLines: widget.isPassword ? 1 : widget.maxLines,
-          readOnly: widget.readOnly,
-          onTap: widget.onTap,
-          style: AppText.input,
-          cursorColor: AppColors.primary,
-          decoration: InputDecoration(
-            isDense: true,
-            filled: true,
-            fillColor: AppColors.inputBg,
-            hintText: widget.hint,
-            hintStyle: AppText.hint,
-            contentPadding:
-                const EdgeInsets.symmetric(horizontal: 15, vertical: 11.5),
-            border: _border(),
-            enabledBorder: _border(),
-            focusedBorder: _border(AppColors.primary),
-            errorBorder: _border(Colors.red),
-            focusedErrorBorder: _border(Colors.red),
-            suffixIcon: suffix,
-            suffixIconConstraints:
-                const BoxConstraints(minHeight: 24, minWidth: 24),
+        ExcludeSemantics(
+          child: Text.rich(
+            TextSpan(
+              text: label,
+              children: [
+                if (optional)
+                  TextSpan(text: ' (optional)', style: AppText.smallGrey),
+              ],
+            ),
+            style: AppText.label,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Semantics(
+          label: optional ? '$label, optional' : label,
+          child: TextFormField(
+            controller: controller,
+            validator: validator,
+            minLines: minLines,
+            maxLines: maxLines,
+            readOnly: readOnly,
+            enableInteractiveSelection: !readOnly,
+            textInputAction: maxLines == 1
+                ? TextInputAction.next
+                : TextInputAction.newline,
+            onTap: onTap,
+            style: AppText.input,
+            cursorColor: AppColors.primary,
+            decoration: InputDecoration(
+              hintText: hint,
+              hintStyle: AppText.input.copyWith(color: AppColors.textGrey),
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 13,
+              ),
+              border: border,
+              enabledBorder: border,
+              focusedBorder: _border(AppColors.primary),
+              errorBorder: error,
+              focusedErrorBorder: error,
+              suffixIcon: suffixIcon,
+              suffixIconConstraints: const BoxConstraints(
+                minWidth: 36,
+                minHeight: 44,
+              ),
+            ),
           ),
         ),
       ],

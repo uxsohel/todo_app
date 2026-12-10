@@ -2,198 +2,217 @@ import 'package:flutter/material.dart';
 
 import '../core/app_colors.dart';
 import '../core/app_text.dart';
-import '../data/api_service.dart'; // ApiService ইম্পোর্ট করা হলো
+import '../data/task_store.dart';
 import '../models/task.dart';
+import '../widgets/app_top_bar.dart';
 import '../widgets/pill_chip.dart';
+import '../widgets/sample_tasks_button.dart';
 import '../widgets/task_card.dart';
+import 'create_task_screen.dart';
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  const HomeScreen({super.key, required this.store});
+
+  final TaskStore store;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  TaskStatus _filter = TaskStatus.inProgress;
+  TaskStatus? _filter;
   String _query = '';
+  bool _mutating = false;
 
-  // API থেকে আসা ডাটা রাখার জন্য ভেরিয়েবল
-  List<Task> _tasks = [];
-  bool _isLoading = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadTasks(); // স্ক্রিন ওপেন হলেই ডাটা কল হবে
+  void _edit(Task task) {
+    Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => CreateTaskScreen(store: widget.store, task: task),
+      ),
+    );
   }
 
-  Future<void> _loadTasks() async {
+  Future<void> _changeStatus(Task task, TaskStatus status) async {
+    if (_mutating || task.status == status) return;
+    await _mutate(
+      () => widget.store.save(task.withStatus(status), isNew: false),
+      'Could not update the task. Try again.',
+    );
+  }
+
+  Future<void> _delete(Task task) async {
+    if (_mutating) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete task?'),
+        content: Text('“${task.title}” will be deleted.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await _mutate(
+      () => widget.store.delete(task.id),
+      'Could not delete the task. Try again.',
+    );
+  }
+
+  Future<void> _mutate(Future<void> Function() action, String error) async {
+    setState(() => _mutating = true);
     try {
-      final tasks = await ApiService().getTasks();
-      setState(() {
-        _tasks = tasks;
-        _isLoading = false;
-      });
-    } catch (e) {
-      setState(() {
-        _isLoading = false;
-      });
-      debugPrint('Error loading tasks: $e');
+      await action();
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error)));
+    } finally {
+      if (mounted) setState(() => _mutating = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return SafeArea(
-      bottom: false,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20),
+    return Scaffold(
+      appBar: const AppTopBar(title: 'Your Tasks'),
+      body: SafeArea(
+        top: false,
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SizedBox(height: 16),
+              TextField(
+                onChanged: (value) =>
+                    setState(() => _query = value.trim().toLowerCase()),
+                cursorColor: AppColors.primary,
+                decoration: InputDecoration(
+                  filled: true,
+                  fillColor: AppColors.inputBg,
+                  hintText: 'Search tasks',
+                  prefixIcon: const Icon(Icons.search),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(5),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final status in [null, ...TaskStatus.values])
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: PillChip(
+                          label: status?.label ?? 'All',
+                          selected: _filter == status,
+                          onTap: () => setState(() => _filter = status),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (_mutating) const LinearProgressIndicator(),
+              Expanded(
+                child: ListenableBuilder(
+                  listenable: widget.store,
+                  builder: (context, _) => _buildTaskList(),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTaskList() {
+    final store = widget.store;
+    if (store.loading && store.tasks.isEmpty) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (store.loadFailed && store.tasks.isEmpty) {
+      return Center(
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            const _Header(),
-            const SizedBox(height: 10),
-            _SearchBar(onChanged: (v) => setState(() => _query = v)),
-            const SizedBox(height: 10),
-            Text('Your Task', style: AppText.title),
-            const SizedBox(height: 10),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
+            const Text('Could not load tasks.'),
+            TextButton(onPressed: store.load, child: const Text('Try again')),
+          ],
+        ),
+      );
+    }
+
+    final filteredTasks = store.tasks.where((task) {
+      final matchesStatus = _filter == null || task.status == _filter;
+      final matchesQuery =
+          _query.isEmpty ||
+          task.title.toLowerCase().contains(_query) ||
+          task.category.toLowerCase().contains(_query) ||
+          task.description.toLowerCase().contains(_query);
+      return matchesStatus && matchesQuery;
+    }).toList();
+
+    return RefreshIndicator(
+      onRefresh: () async {
+        await store.load();
+        if (!mounted || !store.loadFailed || store.tasks.isEmpty) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not refresh tasks. Try again.')),
+        );
+      },
+      child: ListView.separated(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.only(top: 4, bottom: 16),
+        itemCount: filteredTasks.isEmpty ? 1 : filteredTasks.length,
+        separatorBuilder: (context, index) => const SizedBox(height: 12),
+        itemBuilder: (context, index) {
+          if (filteredTasks.isEmpty) {
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 32),
+              child: Column(
                 children: [
-                  for (var i = 0; i < TaskStatus.values.length; i++) ...[
-                    PillChip(
-                      label: TaskStatus.values[i].label,
-                      selected: _filter == TaskStatus.values[i],
-                      onTap: () =>
-                          setState(() => _filter = TaskStatus.values[i]),
-                    ),
-                    if (i < TaskStatus.values.length - 1)
-                      const SizedBox(width: 8),
+                  Text(
+                    store.tasks.isEmpty
+                        ? 'No tasks yet. Tap + to create one.'
+                        : 'No tasks match your search or filter.',
+                    textAlign: TextAlign.center,
+                    style: AppText.smallGrey,
+                  ),
+                  if (store.tasks.isEmpty &&
+                      _filter == null &&
+                      _query.isEmpty) ...[
+                    const SizedBox(height: 12),
+                    SampleTasksButton(store: store),
                   ],
                 ],
               ),
-            ),
-            const SizedBox(height: 15),
-            Expanded(
-              child: _isLoading
-                  ? const Center(child: CircularProgressIndicator()) // লোডিং স্পিনার
-                  : Builder(
-                builder: (context) {
-                  final q = _query.trim().toLowerCase();
-                  // API এর ডাটা থেকে ফিল্টার করা হচ্ছে
-                  final filteredTasks = _tasks.where((t) {
-                    final matchesStatus = t.status == _filter;
-                    final matchesQuery = q.isEmpty ||
-                        t.title.toLowerCase().contains(q) ||
-                        t.category.toLowerCase().contains(q);
-                    return matchesStatus && matchesQuery;
-                  }).toList();
-
-                  if (filteredTasks.isEmpty) {
-                    return Center(
-                      child: Text('No tasks found', style: AppText.smallGrey),
-                    );
-                  }
-                  if (filteredTasks.isEmpty) {
-                    return Center(
-                      child: Text('No tasks found', style: AppText.smallGrey),
-                    );
-                  }
-                  // Ekhane RefreshIndicator add kora hoyeche
-                  return RefreshIndicator(
-                    onRefresh: _loadTasks, // Screen pull korle ei function call hobe
-                    color: AppColors.primary,
-                    child: ListView.separated(
-                      padding: const EdgeInsets.only(bottom: 16),
-                      itemCount: filteredTasks.length,
-                      separatorBuilder: (_, __) => const SizedBox(height: 12),
-                      itemBuilder: (_, i) => TaskCard(task: filteredTasks[i]),
-                    ),
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _Header extends StatelessWidget {
-  const _Header();
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: 56,
-      child: Row(
-        children: [
-          Container(
-            width: 46,
-            height: 46,
-            decoration: const BoxDecoration(
-              color: AppColors.track,
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(Icons.person, color: Colors.white),
-          ),
-          const SizedBox(width: 7),
-          Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Hello',
-                style: AppText.small.copyWith(color: AppColors.helloGrey),
-              ),
-              Text('Sohel', style: AppText.title),
-            ],
-          ),
-          const Spacer(),
-          Container(
-            width: 28,
-            height: 28,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              border: Border.all(color: AppColors.border, width: 0.5),
-            ),
-            child: const Icon(Icons.menu, size: 14, color: AppColors.icon),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SearchBar extends StatelessWidget {
-  const _SearchBar({required this.onChanged});
-
-  final ValueChanged<String> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: 44,
-      child: TextField(
-        onChanged: onChanged,
-        style: AppText.small,
-        cursorColor: AppColors.primary,
-        decoration: InputDecoration(
-          filled: true,
-          fillColor: AppColors.inputBg,
-          hintText: 'Find your task here..',
-          hintStyle: AppText.small.copyWith(color: AppColors.searchHint),
-          prefixIcon: const Icon(Icons.search,
-              size: 20, color: AppColors.searchIcon),
-          contentPadding: EdgeInsets.zero,
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(5),
-            borderSide: BorderSide.none,
-          ),
-        ),
+            );
+          }
+          final task = filteredTasks[index];
+          return TaskCard(
+            key: ValueKey(task.id),
+            task: task,
+            onEdit: _mutating ? null : () => _edit(task),
+            onStatusChanged: _mutating
+                ? null
+                : (status) => _changeStatus(task, status),
+            onDelete: _mutating ? null : () => _delete(task),
+          );
+        },
       ),
     );
   }

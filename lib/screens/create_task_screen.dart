@@ -3,15 +3,18 @@ import 'package:flutter/material.dart';
 import '../core/app_colors.dart';
 import '../core/app_text.dart';
 import '../core/validators.dart';
-import '../data/api_service.dart'; // API Service ইম্পোর্ট করা হলো
+import '../data/task_store.dart';
 import '../models/task.dart';
 import '../widgets/app_text_field.dart';
+import '../widgets/app_top_bar.dart';
 import '../widgets/pill_chip.dart';
 import '../widgets/primary_button.dart';
-import '../widgets/screen_header.dart';
 
 class CreateTaskScreen extends StatefulWidget {
-  const CreateTaskScreen({super.key});
+  const CreateTaskScreen({super.key, required this.store, this.task});
+
+  final TaskStore store;
+  final Task? task;
 
   @override
   State<CreateTaskScreen> createState() => _CreateTaskScreenState();
@@ -30,15 +33,26 @@ class _CreateTaskScreenState extends State<CreateTaskScreen> {
   Priority _priority = Priority.medium;
   TaskStatus _status = TaskStatus.todo;
 
-  bool _isLoading = false; // API কলের সময় লোডিং দেখানোর জন্য
+  bool _saving = false;
+  String? _saveError;
+
+  bool get _editing => widget.task != null;
 
   @override
   void initState() {
     super.initState();
-    _start = DateTime.now();
-    _end = _start.add(const Duration(days: 7));
-    _startCtrl.text = formatDate(_start);
-    _endCtrl.text = formatDate(_end);
+    final task = widget.task;
+    _title.text = task?.title ?? '';
+    _category.text = task?.category ?? '';
+    _description.text = task?.description ?? '';
+    _priority = task?.priority ?? Priority.medium;
+    _status = task?.status ?? TaskStatus.todo;
+    _start = DateUtils.dateOnly(task?.startDate ?? DateTime.now());
+    _end = task == null
+        ? DateUtils.addDaysToDate(_start, 7)
+        : DateUtils.dateOnly(task.endDate);
+    if (_end.isBefore(_start)) _end = _start;
+    _updateDateFields();
   }
 
   @override
@@ -51,14 +65,19 @@ class _CreateTaskScreenState extends State<CreateTaskScreen> {
     super.dispose();
   }
 
+  void _updateDateFields() {
+    _startCtrl.text = formatDate(_start);
+    _endCtrl.text = formatDate(_end);
+  }
+
   Future<void> _pickDate({required bool isStart}) async {
     final picked = await showDatePicker(
       context: context,
       initialDate: isStart ? _start : _end,
-      firstDate: DateTime(2020),
-      lastDate: DateTime(2100),
+      firstDate: isStart ? DateTime(1900) : _start,
+      lastDate: DateTime(2100, 12, 31),
     );
-    if (picked == null) return;
+    if (picked == null || !mounted) return;
     setState(() {
       if (isStart) {
         _start = picked;
@@ -66,167 +85,217 @@ class _CreateTaskScreenState extends State<CreateTaskScreen> {
       } else {
         _end = picked;
       }
-      _startCtrl.text = formatDate(_start);
-      _endCtrl.text = formatDate(_end);
+      _updateDateFields();
     });
   }
 
   Future<void> _submit() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (_saving || !_formKey.currentState!.validate()) return;
+    FocusScope.of(context).unfocus();
 
-    setState(() => _isLoading = true);
-    final messenger = ScaffoldMessenger.of(context);
+    setState(() {
+      _saving = true;
+      _saveError = null;
+    });
 
-    // নতুন Task অবজেক্ট তৈরি
-    final newTask = Task(
-      id: '', // MockAPI নিজে থেকেই ID জেনারেট করবে
-      category: _category.text.trim(),
+    final previous = widget.task;
+    final task = Task(
+      id: previous?.id ?? DateTime.now().microsecondsSinceEpoch.toString(),
       title: _title.text.trim(),
-      progress: _status == TaskStatus.completed ? 1.0 : 0.0,
+      category: _category.text.trim(),
+      description: _description.text.trim(),
+      progress: previous != null && previous.status == _status
+          ? previous.progress
+          : _status.progressFrom(previous?.progress ?? 0.0),
       startDate: _start,
       endDate: _end,
       priority: _priority,
       status: _status,
     );
 
-    // ApiService এর মাধ্যমে ডাটা MockAPI-তে পাঠানো
-    final success = await ApiService().createTask(newTask);
-
-    setState(() => _isLoading = false);
-
-    if (success) {
-      if (mounted) {
-        // true রিটার্ন করে পপ করা হলো, যাতে হোম স্ক্রিন রিফ্রেশ হতে পারে
-        Navigator.pop(context, true);
-        messenger.showSnackBar(
-          SnackBar(content: Text('Task created in "${_status.label}"')),
-        );
-      }
-    } else {
-      if (mounted) {
-        messenger.showSnackBar(
-          const SnackBar(content: Text('Failed to create task. Try again.')),
-        );
-      }
+    try {
+      await widget.store.save(task, isNew: !_editing);
+      if (mounted) Navigator.pop(context, true);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _saveError = 'Could not save the task. Try again.';
+      });
     }
+  }
+
+  Widget _buildSchedule() {
+    const icon = Icon(
+      Icons.calendar_today_outlined,
+      size: 16,
+      color: AppColors.textGrey,
+    );
+    final start = AppTextField(
+      label: 'Start date',
+      hint: 'Select date',
+      controller: _startCtrl,
+      readOnly: true,
+      onTap: () => _pickDate(isStart: true),
+      suffixIcon: icon,
+    );
+    final due = AppTextField(
+      label: 'Due date',
+      hint: 'Select date',
+      controller: _endCtrl,
+      validator: (_) => _end.isBefore(_start)
+          ? 'Use a date on or after the start date'
+          : null,
+      readOnly: true,
+      onTap: () => _pickDate(isStart: false),
+      suffixIcon: icon,
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final dateTextSize = MediaQuery.textScalerOf(context).scale(14);
+        if (constraints.maxWidth < 320 || dateTextSize > 17) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [start, const SizedBox(height: 12), due],
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: start),
+            const SizedBox(width: 12),
+            Expanded(child: due),
+          ],
+        );
+      },
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.white,
+      appBar: AppTopBar(
+        title: _editing ? 'Edit task' : 'Create task',
+        showBack: true,
+        backEnabled: !_saving,
+      ),
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          child: Column(
-            children: [
-              const SizedBox(height: 15),
-              const ScreenHeader(title: 'Create Task'),
-              const SizedBox(height: 33),
-              Expanded(
-                child: SingleChildScrollView(
-                  child: Form(
-                    key: _formKey,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        AppTextField(
-                          label: 'Task Title',
-                          hint: 'Enter task title',
-                          controller: _title,
-                          validator: (v) => Validators.required(v, 'Title'),
-                        ),
-                        const SizedBox(height: 12),
-                        AppTextField(
-                          label: 'Category',
-                          hint: 'e.g. Design',
-                          controller: _category,
-                          validator: (v) => Validators.required(v, 'Category'),
-                        ),
-                        const SizedBox(height: 12),
-                        AppTextField(
-                          label: 'Description',
-                          hint: 'Write something about the task',
-                          controller: _description,
-                          maxLines: 4,
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              child: AppTextField(
-                                label: 'Start Date',
-                                hint: 'Pick a date',
-                                controller: _startCtrl,
-                                readOnly: true,
-                                onTap: () => _pickDate(isStart: true),
-                                suffixIcon: const Icon(
-                                  Icons.calendar_today_outlined,
-                                  size: 18,
-                                  color: AppColors.primary,
-                                ),
+        top: false,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 520),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: Column(
+                children: [
+                  Expanded(
+                    child: IgnorePointer(
+                      ignoring: _saving,
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.only(top: 20, bottom: 16),
+                        child: Form(
+                          key: _formKey,
+                          canPop: !_saving,
+                          autovalidateMode: AutovalidateMode.onUserInteraction,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              AppTextField(
+                                key: const ValueKey('task-title'),
+                                label: 'Task title',
+                                hint: 'e.g. Review onboarding copy',
+                                controller: _title,
+                                validator: (v) =>
+                                    Validators.required(v, 'Title'),
                               ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: AppTextField(
-                                label: 'End Date',
-                                hint: 'Pick a date',
-                                controller: _endCtrl,
-                                readOnly: true,
-                                onTap: () => _pickDate(isStart: false),
-                                suffixIcon: const Icon(
-                                  Icons.calendar_today_outlined,
-                                  size: 18,
-                                  color: AppColors.primary,
-                                ),
+                              const SizedBox(height: 12),
+                              AppTextField(
+                                key: const ValueKey('task-category'),
+                                label: 'Category',
+                                hint: 'e.g. Design',
+                                controller: _category,
+                                validator: (v) =>
+                                    Validators.required(v, 'Category'),
                               ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 16),
-                        Text('Priority', style: AppText.label),
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 11,
-                          runSpacing: 10,
-                          children: [
-                            for (final p in Priority.values)
-                              PillChip(
-                                label: p.label,
-                                selected: _priority == p,
-                                onTap: () => setState(() => _priority = p),
+                              const SizedBox(height: 12),
+                              AppTextField(
+                                key: const ValueKey('task-description'),
+                                label: 'Description',
+                                hint: 'Add a note',
+                                controller: _description,
+                                minLines: 2,
+                                maxLines: 4,
+                                optional: true,
                               ),
-                          ],
-                        ),
-                        const SizedBox(height: 16),
-                        Text('Status', style: AppText.label),
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 11,
-                          runSpacing: 10,
-                          children: [
-                            for (final s in TaskStatus.values)
-                              PillChip(
-                                label: s.label,
-                                selected: _status == s,
-                                onTap: () => setState(() => _status = s),
+                              const SizedBox(height: 20),
+                              Text('Schedule', style: AppText.title),
+                              const SizedBox(height: 8),
+                              _buildSchedule(),
+                              const SizedBox(height: 20),
+                              Text('Priority', style: AppText.label),
+                              const SizedBox(height: 8),
+                              Wrap(
+                                spacing: 11,
+                                runSpacing: 10,
+                                children: [
+                                  for (final p in Priority.values)
+                                    PillChip(
+                                      label: p.label,
+                                      selected: _priority == p,
+                                      onTap: () =>
+                                          setState(() => _priority = p),
+                                    ),
+                                ],
                               ),
-                          ],
+                              const SizedBox(height: 16),
+                              Text('Status', style: AppText.label),
+                              const SizedBox(height: 8),
+                              Wrap(
+                                spacing: 11,
+                                runSpacing: 10,
+                                children: [
+                                  for (final s in TaskStatus.values)
+                                    PillChip(
+                                      label: s.label,
+                                      selected: _status == s,
+                                      onTap: () => setState(() => _status = s),
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ),
                         ),
-                        const SizedBox(height: 24),
-                      ],
+                      ),
                     ),
                   ),
-                ),
+                  const SizedBox(height: 10),
+                  if (_saveError != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          _saveError!,
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        ),
+                      ),
+                    ),
+                  PrimaryButton(
+                    label: _saving
+                        ? 'Saving…'
+                        : _editing
+                        ? 'Save Changes'
+                        : 'Create Task',
+                    onPressed: _saving ? null : _submit,
+                  ),
+                  const SizedBox(height: 16),
+                ],
               ),
-              // API কল চলার সময় বাটন হাইড হয়ে লোডিং স্পিনার দেখাবে
-              _isLoading
-                  ? const Center(child: CircularProgressIndicator())
-                  : PrimaryButton(label: 'Create Task', onPressed: _submit),
-              const SizedBox(height: 16),
-            ],
+            ),
           ),
         ),
       ),

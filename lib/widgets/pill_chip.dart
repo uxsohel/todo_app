@@ -1,9 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/app_colors.dart';
-import '../core/app_text.dart';
 
-/// Filter chip: selected = solid blue, unselected = thin grey border.
 class PillChip extends StatelessWidget {
   const PillChip({
     super.key,
@@ -18,23 +16,13 @@ class PillChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
-        decoration: BoxDecoration(
-          color: selected ? AppColors.primary : Colors.transparent,
-          borderRadius: BorderRadius.circular(10),
-          border: selected
-              ? null
-              : Border.all(color: AppColors.border, width: 0.5),
-        ),
-        child: Text(
-          label,
-          style: AppText.chip
-              .copyWith(color: selected ? Colors.white : AppColors.chipText),
-        ),
-      ),
+    return ChoiceChip(
+      label: Text(label),
+      selected: selected,
+      showCheckmark: false,
+      selectedColor: AppColors.primary,
+      labelStyle: TextStyle(color: selected ? Colors.white : Colors.black87),
+      onSelected: (_) => onTap(),
     );
   }
 }

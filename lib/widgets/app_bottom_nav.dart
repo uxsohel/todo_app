@@ -2,8 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../core/app_colors.dart';
 
-/// Home, Calendar, [ + ], Chart, Profile.
-/// currentIndex: 0 home, 1 calendar, 2 chart, 3 profile (the + button is not a tab).
 class AppBottomNav extends StatelessWidget {
   const AppBottomNav({
     super.key,
@@ -14,27 +12,23 @@ class AppBottomNav extends StatelessWidget {
 
   final int currentIndex;
   final ValueChanged<int> onTap;
-  final VoidCallback onAddTap;
+  final VoidCallback? onAddTap;
 
-  Widget _item(int index, IconData icon, IconData activeIcon) {
-    final active = currentIndex == index;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () => onTap(index),
-      child: Padding(
-        padding: const EdgeInsets.all(8),
-        child: Icon(
-          active ? activeIcon : icon,
-          size: 24,
-          color: active ? AppColors.primary : Colors.black,
-        ),
-      ),
+  Widget _item(int index, String label, IconData icon, IconData selectedIcon) {
+    final selected = currentIndex == index;
+    return IconButton(
+      tooltip: label,
+      color: Colors.black,
+      isSelected: selected,
+      icon: Icon(icon),
+      selectedIcon: Icon(selectedIcon, color: AppColors.primary),
+      onPressed: () => onTap(index),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return DecoratedBox(
       decoration: const BoxDecoration(
         color: Colors.white,
         border: Border(top: BorderSide(color: AppColors.border, width: 0.5)),
@@ -48,22 +42,20 @@ class AppBottomNav extends StatelessWidget {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                _item(0, Icons.home_outlined, Icons.home_rounded),
-                _item(1, Icons.calendar_today_outlined, Icons.calendar_today),
-                GestureDetector(
-                  onTap: onAddTap,
-                  child: Container(
-                    width: 53,
-                    height: 53,
-                    decoration: const BoxDecoration(
-                      color: AppColors.primary,
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(Icons.add, color: Colors.white, size: 28),
+                _item(0, 'Tasks', Icons.home_outlined, Icons.home_rounded),
+                _item(1, 'Calendar', Icons.calendar_today_outlined, Icons.calendar_today),
+                IconButton.filled(
+                  tooltip: 'Create task',
+                  style: IconButton.styleFrom(
+                    fixedSize: const Size.square(53),
+                    backgroundColor: AppColors.primary,
+                    foregroundColor: Colors.white,
                   ),
+                  onPressed: onAddTap,
+                  icon: const Icon(Icons.add, size: 28),
                 ),
-                _item(2, Icons.bar_chart_outlined, Icons.bar_chart_rounded),
-                _item(3, Icons.person_outline, Icons.person),
+                _item(2, 'Statistics', Icons.bar_chart_outlined, Icons.bar_chart_rounded),
+                _item(3, 'Profile', Icons.person_outline, Icons.person),
               ],
             ),
           ),

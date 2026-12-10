@@ -3,20 +3,97 @@ import 'package:flutter/material.dart';
 import '../core/app_colors.dart';
 import '../core/app_text.dart';
 import '../models/task.dart';
+import 'pill_chip.dart';
 
 class TaskCard extends StatelessWidget {
-  const TaskCard({super.key, required this.task});
+  const TaskCard({
+    super.key,
+    required this.task,
+    required this.onEdit,
+    required this.onStatusChanged,
+    required this.onDelete,
+  });
 
   final Task task;
+  final VoidCallback? onEdit;
+  final ValueChanged<TaskStatus>? onStatusChanged;
+  final VoidCallback? onDelete;
 
   Color get _priorityColor => switch (task.priority) {
-        Priority.high => AppColors.primary,
-        Priority.medium => AppColors.purple,
-        Priority.low => AppColors.green,
-      };
+    Priority.high => AppColors.primary,
+    Priority.medium => AppColors.purple,
+    Priority.low => AppColors.green,
+  };
+
+  Color get _statusColor => switch (task.status) {
+    TaskStatus.todo => AppColors.textGrey,
+    TaskStatus.inProgress => AppColors.primary,
+    TaskStatus.completed => AppColors.statusCompleted,
+    TaskStatus.paused => AppColors.statusPaused,
+  };
+
+  void _showOptions(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (sheetContext) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(task.title, style: AppText.title),
+              const SizedBox(height: 16),
+              Text('Change status', style: AppText.label),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final status in TaskStatus.values)
+                    PillChip(
+                      label: status.label,
+                      selected: task.status == status,
+                      onTap: () {
+                        Navigator.pop(sheetContext);
+                        onStatusChanged?.call(status);
+                      },
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.edit_outlined),
+                title: const Text('Edit task'),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  onEdit?.call();
+                },
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.delete_outline),
+                title: const Text('Delete task'),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  onDelete?.call();
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
+    final progress = task.progress.clamp(0.0, 1.0).toDouble();
+    final percentage = '${(progress * 100).round()}%';
+
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -27,7 +104,6 @@ class TaskCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Category + title + more button
           Row(
             children: [
               Expanded(
@@ -35,169 +111,60 @@ class TaskCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(task.category, style: AppText.category),
-                    Text(
-                      task.title,
-                      style: AppText.cardTitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                    Text(task.title, style: AppText.cardTitle),
                   ],
                 ),
               ),
+              IconButton(
+                tooltip: 'Task options',
+                onPressed: onEdit == null ? null : () => _showOptions(context),
+                icon: const Icon(Icons.more_horiz),
+              ),
+            ],
+          ),
+          if (task.description.isNotEmpty) ...[
+            Text(task.description, style: AppText.body14),
+            const SizedBox(height: 8),
+          ],
+          Wrap(
+            spacing: 12,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                task.status.label,
+                style: AppText.smallBold.copyWith(color: _statusColor),
+              ),
+              Text(
+                '${formatDate(task.startDate)} – ${formatDate(task.endDate)}',
+                style: AppText.smallGrey,
+              ),
               Container(
-                width: 24,
-                height: 24,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                 decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(color: AppColors.border, width: 0.5),
+                  color: _priorityColor.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(18),
                 ),
-                child: const Icon(Icons.more_horiz,
-                    size: 14, color: AppColors.icon),
+                child: Text('${task.priority.label} priority', style: AppText.small),
               ),
             ],
           ),
           const SizedBox(height: 8),
-
-          // Progress
-          Text('Progress', style: AppText.smallGreyMedium),
-          SizedBox(
-
-            child: Row(
-              children: [
-                Expanded(
-                  child: _ProgressBar(value: task.progress),
-                ),
-                const SizedBox(width: 10),
-                Text('${(task.progress * 100).round()}%',
-                    style: AppText.smallBold),
-              ],
-            ),
-          ),
-          const SizedBox(height: 8),
-
-          // Dates
           Row(
             children: [
-              _IconText(
-                  icon: Icons.calendar_today_outlined,
-                  text: formatDate(task.startDate)),
-              const SizedBox(width: 16),
-              _IconText(
-                  icon: Icons.flag_outlined, text: formatDate(task.endDate)),
-            ],
-          ),
-          const SizedBox(height: 8),
-
-          // Avatars + priority badge
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const _AvatarStack(),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 19, vertical: 4),
-                decoration: BoxDecoration(
-                  color: _priorityColor,
-                  borderRadius: BorderRadius.circular(41),
+              Expanded(
+                child: LinearProgressIndicator(
+                  value: progress,
+                  minHeight: 8,
+                  borderRadius: BorderRadius.circular(10),
+                  backgroundColor: AppColors.track,
+                  semanticsLabel: 'Task progress',
+                  semanticsValue: percentage,
                 ),
-                child: Text(task.priority.label, style: AppText.badge),
               ),
+              const SizedBox(width: 10),
+              Text(percentage, style: AppText.smallBold),
             ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ProgressBar extends StatelessWidget {
-  const _ProgressBar({required this.value});
-
-  final double value;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 144,
-      height: 8,
-      child: Stack(
-        children: [
-          Container(
-              decoration: BoxDecoration(
-                color: AppColors.track,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              ),
-          FractionallySizedBox(
-            alignment: Alignment.centerLeft,
-            widthFactor: value.clamp(0.0, 1.0),
-            child: Container(
-                decoration: BoxDecoration(
-                    color: AppColors.primary,
-                  borderRadius: BorderRadius.circular(10)
-                ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _IconText extends StatelessWidget {
-  const _IconText({required this.icon, required this.text});
-
-  final IconData icon;
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: 16, color: AppColors.primary),
-        const SizedBox(width: 5),
-        Text(text, style: AppText.smallGrey),
-      ],
-    );
-  }
-}
-
-class _AvatarStack extends StatelessWidget {
-  const _AvatarStack();
-
-  Widget _circle({required Color color, required Widget child}) => Container(
-        width: 29,
-        height: 29,
-        decoration: BoxDecoration(
-          color: color,
-          shape: BoxShape.circle,
-          border: Border.all(color: Colors.white, width: 1.5),
-        ),
-        child: child,
-      );
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 101,
-      height: 29,
-      child: Stack(
-        children: [
-          for (var i = 0; i < 4; i++)
-            Positioned(
-              left: i * 18.0,
-              child: _circle(
-                color: AppColors.track,
-                child: const Icon(Icons.person, size: 16, color: Colors.white),
-              ),
-            ),
-          Positioned(
-            left: 72,
-            child: _circle(
-              color: AppColors.primary,
-              child: const Icon(Icons.add, size: 14, color: Colors.white),
-            ),
           ),
         ],
       ),
